@@ -1,0 +1,116 @@
+name: Build Main App
+
+# Builds an APK with the main app's ID. It publishes nothing.
+on:
+  push:
+    branches:
+      - build/main-app
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI: 'true'
+  EXPO_NO_TELEMETRY: '1'
+  NODE_ENV: 'production'
+  OFFICIAL_APK: https://github.com/lnreader/lnreader/releases/download/v2.1.5/LNReader-v2.1.5-arm64-v8a.apk
+  OFFICIAL_SHA256: 3b6b6ba9750ad932bba50a8ab776d2da944a60093c706967c785f8f510467640
+
+jobs:
+  build-android:
+    name: Main APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set Up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set Up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set Up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Read Official Signing Key
+        run: |
+          curl -fsSL "$OFFICIAL_APK" -o "$RUNNER_TEMP/official.apk"
+          echo "$OFFICIAL_SHA256  $RUNNER_TEMP/official.apk" | sha256sum -c -
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs "$RUNNER_TEMP/official.apk" > "$RUNNER_TEMP/official.txt"
+          cat "$RUNNER_TEMP/official.txt"
+          cert="$(awk '/certificate SHA-256 digest:/ && !seen++ {print tolower($NF)}' "$RUNNER_TEMP/official.txt")"
+          test -n "$cert"
+          echo "APKSIGNER=$apksigner" >> "$GITHUB_ENV"
+          echo "OFFICIAL_CERT=$cert" >> "$GITHUB_ENV"
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Generate Release Environment
+        run: pnpm generate:env:release
+
+      - name: Generate Native Android Project
+        run: |
+          pnpm exec expo prebuild \
+            --platform android \
+            --clean \
+            --no-install
+
+      - name: Compare Signing Keys
+        run: |
+          ours="$(keytool -list -v -keystore android/app/debug.keystore -storepass android |
+            awk '/SHA256:/ && !seen++ {gsub(":","",$2); print tolower($2)}')"
+          echo "Official: $OFFICIAL_CERT"
+          echo "Ours:     $ours"
+          test "$ours" = "$OFFICIAL_CERT"
+
+      - name: Configure Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          mkdir -p app/build/intermediates/sourcemaps/react/release
+          ./gradlew :app:assembleRelease \
+            --build-cache \
+            --parallel \
+            -PreactNativeArchitectures=arm64-v8a \
+            --stacktrace
+
+      - name: Verify APK
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$APKSIGNER" verify --print-certs "$apk" | tee "$RUNNER_TEMP/ours.txt"
+          grep -qi "SHA-256 digest: $OFFICIAL_CERT" "$RUNNER_TEMP/ours.txt"
+          "$(dirname "$APKSIGNER")/aapt2" dump badging "$apk" | grep -E "^package:|native-code"
+          mv "$apk" "LNReader-main-e7106fab.apk"
+          sha256sum LNReader-main-e7106fab.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LNReader-main-e7106fab
+          path: LNReader-main-e7106fab.apk
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
