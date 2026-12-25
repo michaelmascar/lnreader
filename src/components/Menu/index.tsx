@@ -22,15 +22,13 @@ import {
   GestureHandlerRootView,
   ScrollView,
 } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMeasureInWindow } from '@components/BottomSheet/measureInWindow';
 import { getAvailableMenuWidth, getMenuPosition } from './layout';
 
 const MAX_MENU_WIDTH = 280;
 const MAX_MENU_HEIGHT_RATIO = 0.6;
-const ENTER_DURATION = 150;
-const EXIT_DURATION = 75;
 
 interface MenuProps {
   visible: boolean;
@@ -171,12 +169,9 @@ const MenuPopup = ({
           style={StyleSheet.absoluteFill}
           testID="menu-backdrop"
         />
-        <Animated.View
+        <View
           accessibilityRole="menu"
           accessibilityViewIsModal
-          entering={menuLayout ? FadeIn.duration(ENTER_DURATION) : undefined}
-          exiting={menuLayout ? FadeOut.duration(EXIT_DURATION) : undefined}
-          key={menuLayout ? 'ready' : 'measuring'}
           onLayout={event => setMenuLayout(event.nativeEvent.layout)}
           style={[
             styles.menuContainer,
@@ -195,7 +190,7 @@ const MenuPopup = ({
           >
             {children}
           </ScrollView>
-        </Animated.View>
+        </View>
       </GestureHandlerRootView>
     </NativeModal>
   );
