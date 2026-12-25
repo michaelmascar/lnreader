@@ -1244,15 +1244,51 @@ describe('ChapterQueries', () => {
       expect(result[0].unread).toBe(true);
     });
 
-    it('returns unread chapters in reading order', async () => {
+    it('excludes hidden groups before limiting results in numeric page and chapter order', async () => {
       const testDb = getTestDb();
       const novelId = await insertTestNovel(testDb, { inLibrary: true });
-      await insertTestChapter(testDb, novelId, { position: 5, unread: true });
-      await insertTestChapter(testDb, novelId, { position: 2, unread: true });
+      await insertTestChapter(testDb, novelId, {
+        page: '10',
+        position: 0,
+        unread: true,
+      });
+      const later = await insertTestChapter(testDb, novelId, {
+        page: '2',
+        position: 5,
+        unread: true,
+      });
+      const earlier = await insertTestChapter(testDb, novelId, {
+        page: '2',
+        position: 2,
+        unread: true,
+        scanlator: null,
+      });
+      await insertTestChapter(testDb, novelId, {
+        page: '2',
+        position: 1,
+        unread: true,
+        scanlator: 'Hidden Group',
+      });
 
-      const result = await getAllUndownloadedAndUnreadChapters(novelId);
+      const result = await getAllUndownloadedAndUnreadChapters(novelId, 2, [
+        'Hidden Group',
+      ]);
 
-      expect(result.map(chapter => chapter.position)).toEqual([2, 5]);
+      expect(result.map(chapter => chapter.id)).toEqual([earlier, later]);
+    });
+
+    it('follows source order across pages named by the plugin', async () => {
+      const testDb = getTestDb();
+      const novelId = await insertTestNovel(testDb, { inLibrary: true });
+      const chapterAt = (page: string, position: number) =>
+        insertTestChapter(testDb, novelId, { page, position, unread: true });
+      const third = await chapterAt('Volume 2', 2);
+      const second = await chapterAt('Volume 1', 1);
+      const first = await chapterAt('Volume 1', 0);
+
+      const result = await getAllUndownloadedAndUnreadChapters(novelId, 3);
+
+      expect(result.map(chapter => chapter.id)).toEqual([first, second, third]);
     });
   });
 
